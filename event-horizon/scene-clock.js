@@ -2,11 +2,11 @@
  * Separates physically-scaled orbital progression from fast disc/cloud animation.
  * The display orbits are still illustrative. The clock uses VERDANT's
  * 64.1-day Kepler period as a time scale, NOT a validated N-body ephemeris.
- * Time is based on wall-clock UTC and persisted locally between page loads.
+ * Live time is anchored to a shared UTC epoch. Developer overrides are session-only.
  */
 (() => {
   'use strict';
-  const DEFAULT_MODE='WALL';
+  const DEFAULT_MODE='REAL';
   const MODES=Object.freeze({
     WALL:5,REAL:1,FAST:100,TEST:1440,DEMO:86400
   });
@@ -21,32 +21,20 @@
   const visual=window.EventHorizonRebuild;
   const physicalVerdant=physics?.plannedPlanets?.find(p=>p.name==='VERDANT');
   const visualVerdant=visual?.state(0,440,736)?.planets?.find(p=>p.name==='VERDANT');
-  const physicalPeriodSeconds=physicalVerdant?.keplerPeriodSeconds||64.1*DAY_SECONDS;
+  const physicalPeriodSeconds=window.EventHorizonNBody?.estimate('VERDANT')?.periodSeconds||physicalVerdant?.keplerPeriodSeconds||64.1*DAY_SECONDS;
   const visualPeriod=visualVerdant?.period||287.3878;
-  const ratio=visualPeriod/physicalPeriodSeconds;
+  // The N-body renderer accepts physical seconds directly; the legacy renderer
+  // uses scaled visual time units.
+  const ratio=window.EventHorizonNBody?1:visualPeriod/physicalPeriodSeconds;
 
-  function safeRead(){
-    try{
-      const value=JSON.parse(localStorage.getItem(STORAGE_KEY));
-      if(!value||value.version!==1||!Number.isFinite(value.baseSimSeconds)||
-         !Number.isFinite(value.anchorRealMs)||!Number.isFinite(value.rate)||
-         value.rate<0||value.rate>MAX_RATE||
-         !['WALL','REAL','FAST','TEST','DEMO','CUSTOM'].includes(value.mode)||
-         typeof value.paused!=='boolean')return null;
-      // Reject dates from wildly wrong clock or corrupt backup data.
-      if(value.anchorRealMs<1600000000000||value.anchorRealMs>4102444800000)return null;
-      return value;
-    }catch(_){return null;}
-  }
-  function safeWrite(){
-    try{localStorage.setItem(STORAGE_KEY,JSON.stringify(state));}catch(_){}
-  }
-  function fresh(now){
-    return {version:1,baseSimSeconds:0,anchorRealMs:now,
+  // Ignore legacy browser-local anchors (including the old default 5×).
+  // A new tab, a standalone app and another device all start on the same
+  // timeline. No backend or per-device storage is required.
+  function fresh(){
+    return {version:2,baseSimSeconds:0,anchorRealMs:EPOCH_MS,
       mode:DEFAULT_MODE,rate:MODES[DEFAULT_MODE],paused:false};
   }
-  let state=safeRead()||fresh(Date.now());
-  if(!Object.hasOwn(MODES,state.mode)&&state.mode!=='CUSTOM')state=fresh(Date.now());
+  let state=fresh();
 
   function simSeconds(now=Date.now()){
     return state.baseSimSeconds+(state.paused?0:(now-state.anchorRealMs)/1000*state.rate);
@@ -54,15 +42,15 @@
   function visualTime(now=Date.now()){return simSeconds(now)*ratio;}
   function setReference(nextSimSeconds,now=Date.now()){
     if(!Number.isFinite(nextSimSeconds)||!Number.isFinite(now))throw new RangeError('Invalid clock time');
-    state={...state,baseSimSeconds:nextSimSeconds,anchorRealMs:now};
-    safeWrite();
+    state={...state,mode:state.mode==='REAL'?'CUSTOM':state.mode,
+      baseSimSeconds:nextSimSeconds,anchorRealMs:now};
     return snapshot(now);
   }
   function setMode(mode,now=Date.now()){
     if(!Object.hasOwn(MODES,mode))throw new RangeError('Invalid clock mode');
+    if(mode==='REAL'){state=fresh();return snapshot(now);}
     const elapsed=simSeconds(now);
     state={...state,mode,rate:MODES[mode],baseSimSeconds:elapsed,anchorRealMs:now};
-    safeWrite();
     return snapshot(now);
   }
   function setRate(rate,now=Date.now()){
@@ -71,13 +59,12 @@
       throw new RangeError('Clock rate must be between 0.001× and 1,000,000×');
     const elapsed=simSeconds(now);
     state={...state,mode:'CUSTOM',rate:value,baseSimSeconds:elapsed,anchorRealMs:now};
-    safeWrite();
     return snapshot(now);
   }
   function setPaused(paused,now=Date.now()){
+    if(!paused&&state.mode==='REAL'){state=fresh();return snapshot(now);}
     const elapsed=simSeconds(now);
     state={...state,paused:Boolean(paused),baseSimSeconds:elapsed,anchorRealMs:now};
-    safeWrite();
     return snapshot(now);
   }
   function nextPass(now=Date.now()){
@@ -104,8 +91,7 @@
     return setReference(next.nextVisualTime/ratio,now);
   }
   function reset(now=Date.now()){
-    state=fresh(now);
-    safeWrite();
+    state=fresh();
     return snapshot(now);
   }
   function snapshot(now=Date.now()){
@@ -119,8 +105,8 @@
       periodRealDays:physicalPeriodSeconds/(DAY_SECONDS*state.rate),
       visualPeriod,orbitToPhysicalRatio:ratio,
       epochUTC:SIMULATION_EPOCH_UTC,
-      stage:'time-scaled illustrative orbits; not N-body physics',
-      persistence:'browser-localStorage; no cross-device sync'
+      stage:window.EventHorizonNBody?'fictional Newtonian N-body model':'time-scaled illustrative orbits',
+      persistence:state.mode==='REAL'&&!state.paused?'shared UTC epoch; device clock':'session-only developer override'
     });
   }
   window.EventHorizonSceneClock=Object.freeze({
