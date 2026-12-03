@@ -231,6 +231,33 @@ body { font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation
 @media(max-height:560px){.halcyon-console{max-height:min(46dvh,calc(var(--console-visible-height,700px) - 105px))}.console-hints{font-size:8px}.console-log{max-height:min(15dvh,calc(var(--console-visible-height,700px) - 155px))}}
 @media(prefers-reduced-motion:reduce){.console-launch,.halcyon-console{transition:none}}
 
+/* Keep the canvas edge-to-edge in installation mode, but place all HUD
+   controls inside the visible iOS safe area. In DEV mode the entire grid
+   is inset so its bar and lower controls avoid the home indicator. */
+:root{--hud-edge:20px;--hud-top:17px;--hud-bottom:15px}
+@media(max-width:480px){:root{--hud-edge:13px;--hud-top:14px;--hud-bottom:10px}}
+.app:not(.installation){
+  padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px)
+    env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);
+}
+.app.installation .hud.top-left,.app.installation .hud.top-right{
+  top:calc(var(--hud-top) + env(safe-area-inset-top,0px));
+}
+.app.installation .hud.bottom-left,.app.installation .hud.bottom-right{
+  bottom:calc(var(--hud-bottom) + env(safe-area-inset-bottom,0px));
+}
+.app.installation .hud.top-left,.app.installation .hud.bottom-left{
+  left:calc(var(--hud-edge) + env(safe-area-inset-left,0px));
+}
+.app.installation .hud.top-right,.app.installation .hud.bottom-right{
+  right:calc(var(--hud-edge) + env(safe-area-inset-right,0px));
+}
+.hud.bottom-right{display:block}
+.console-dock{
+  right:calc(var(--hud-edge) + env(safe-area-inset-right,0px));
+  max-width:calc(100vw - 2 * var(--hud-edge) - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px));
+}
+.halcyon-console{width:min(310px,calc(100vw - 2 * var(--hud-edge) - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px)))}
 </style>
 </head>
 <body>
@@ -311,19 +338,19 @@ body { font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation
         <label for="horizonClockMode">SPEED</label>
         <select id="horizonClockMode" aria-label="EVENT HORIZON simulation speed">
           <option value="WALL">WALL · 5×</option>
-          <option value="REAL">REAL · 1×</option>
+          <option value="REAL" selected>REAL · 1×</option>
           <option value="FAST">FAST · 100×</option>
           <option value="TEST">TEST · 1,440×</option>
           <option value="DEMO">DEMO · 86,400×</option>
           <option value="CUSTOM">CUSTOM</option>
         </select>
-        <label for="horizonCustomRate">RATE <input id="horizonCustomRate" type="number" min="0.001" max="1000000" step="any" value="5" aria-label="Custom simulation speed multiplier">×</label>
+        <label for="horizonCustomRate">RATE <input id="horizonCustomRate" type="number" min="0.001" max="1000000" step="any" value="1" aria-label="Custom simulation speed multiplier">×</label>
         <button id="horizonApplyRate" type="button">APPLY</button>
       </div>
       <div class="astro-actions">
         <button id="horizonClockPause" type="button">PAUSE ORBITS</button>
         <button id="horizonJumpPass" type="button">JUMP TO VERDANT</button>
-        <button id="horizonClockReset" type="button">RESET EPOCH</button>
+        <button id="horizonClockReset" type="button">SYNC LIVE</button>
       </div>
       <div class="astro-actions horizon-encounter-actions">
         <label for="horizonEncounterMode">ARRIVALS</label>
@@ -352,7 +379,7 @@ body { font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation
         <div class="astro-stat"><span>RENDER DIAGNOSTICS</span><output id="horizonGlyphs">—</output></div>
         <div class="astro-stat"><span>ENCOUNTER EXPERIMENT</span><output id="horizonEncounterStatus">NO VISITORS</output></div>
       </div>
-      <p class="astro-note" id="horizonClockNote">3D Newtonian ten-body gravity integrates eight assumed-mass planets and the mass-transferring binary. Initial masses, eccentricities and inclinations are fictional, not observed. Orbital radii are compressed for composition; the donor is visibly magnified. The accretion disc is not physically to scale. Predictions describe this model only. Clock progress is stored on this browser.</p>
+      <p class="astro-note" id="horizonClockNote">3D Newtonian ten-body gravity integrates eight assumed-mass planets and the mass-transferring binary. Initial masses, eccentricities and inclinations are fictional, not observed. Orbital radii are compressed for composition; the donor is visibly magnified. The accretion disc is not physically to scale. Predictions describe this model only. Live orbits use a shared UTC epoch at 1×. Developer time overrides are session-only; SYNC LIVE rejoins the shared timeline.</p>
     </aside>
   </section>
 </main>
@@ -379,7 +406,7 @@ body { font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation
 <script src="./event-horizon/physical-system.js?v=1"></script>
 <script src="./event-horizon/nbody-system.js?v=2026112102"></script>
 <script src="./event-horizon/renderer.js?v=20261121e"></script>
-<script src="./event-horizon/scene-clock.js?v=20261121"></script>
+<script src="./event-horizon/scene-clock.js?v=20261203"></script>
 <script src="./event-horizon/phenomena.js?v=20261121b"></script>
 <script src="./event-horizon/event-forecast.js?v=20261124a"></script>
 <script src="./event-horizon/planet-interaction.js?v=2026112102"></script>
@@ -403,10 +430,11 @@ body { font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation
   if(!greenwood)throw Error('GREENWOOD scene module missing');
   if(!horizon)throw Error('EVENT HORIZON scene module missing');
   const sceneOrder=['pelagic','greenwood','event-horizon'];
-  let currentScene='pelagic';try{
+  // Every ordinary launch opens the live astronomy feed. Explicit scene
+  // links still work; switching feeds is a session-local choice.
+  let currentScene='event-horizon';try{
     const requested=new URLSearchParams(location.search).get('scene');
-    const remembered=localStorage.getItem('pelagic.scene');
-    currentScene=sceneOrder.includes(requested)?requested:sceneOrder.includes(remembered)?remembered:'pelagic';
+    if(sceneOrder.includes(requested))currentScene=requested;
   }catch(_){}
   if(!environment)throw Error('Environment adapter missing');
   let environmentalFx=environment.effects();
@@ -1412,7 +1440,6 @@ body { font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation
   }
   function switchScene(force){
     currentScene=sceneOrder.includes(force)?force:sceneOrder[(sceneOrder.indexOf(currentScene)+1)%sceneOrder.length];
-    try{localStorage.setItem('pelagic.scene',currentScene);}catch(_){ }
     const forest=currentScene==='greenwood',cosmos=currentScene==='event-horizon';
     if(currentScene!=='pelagic'){senses.stopCamera();senses.stopMotion();}
     if(cosmos||!horizonDevPanel.hidden)toggleDeveloper(false);
@@ -1532,11 +1559,12 @@ body { font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation
   function horizonRateText(){
     const snap=horizonClock?.snapshot?.();
     if(!snap)return 'REAL TIME';
-    if(snap.rate===1)return 'REAL TIME';
+    if(snap.paused)return 'ORBIT HOLD';
+    if(snap.mode==='REAL')return 'REAL TIME';
     const rate=snap.rate>=1?
       snap.rate.toLocaleString('en-GB',{maximumFractionDigits:2}):
       snap.rate.toLocaleString('en-GB',{maximumFractionDigits:3});
-    return 'REAL TIME X '+rate;
+    return (snap.rate===1?'TEST TIME':'TEST TIME X '+rate);
   }
   function closeHorizonEvents(){
     horizonEventOpen=false;
@@ -1956,7 +1984,7 @@ body { font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation
     const was=app.classList.contains('installation');
     app.classList.toggle('installation',!!install);
     if(install)toggleDeveloper(false);
-    if(was!==!!install){resize();buildSource();swim(0,t);advanceRopes(0,t);render(t);}
+    if(was!==!!install){resize();buildSource();swim(0,t);advanceRopes(0,t);render(t);positionConsole();}
   }
   document.getElementById('installationMode').addEventListener('click',()=>toggleInstallation(true));
   document.getElementById('exitInstallation').addEventListener('click',()=>toggleInstallation(false));
@@ -2093,8 +2121,9 @@ body { font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation
     // fixed distance from the viewport bottom. This also works after the
     // iOS keyboard is dismissed without closing the console.
     const statusTop=document.querySelector('.hud.bottom-right').getBoundingClientRect().top;
+    const hudTop=document.querySelector('.hud.top-left').getBoundingClientRect().top;
     const dockBottom=Math.min(visibleTop+visibleHeight-18,statusTop-12);
-    const top=Math.max(8,dockBottom-consoleDock.offsetHeight);
+    const top=Math.max(visibleTop+8,hudTop,dockBottom-consoleDock.offsetHeight);
     consoleDock.style.top=Math.round(top)+'px';
   }
   window.visualViewport?.addEventListener('resize',positionConsole,{passive:true});
@@ -2168,7 +2197,7 @@ body { font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation
   document.getElementById('expandArt').addEventListener('click',()=>toggleInstallation(true));
   document.addEventListener('keydown',e=>{if(e.code==='Space'&&!['BUTTON','INPUT'].includes(document.activeElement.tagName)){e.preventDefault();togglePause();}if(e.key==='c')changePalette();if(e.key==='d')toggleDetail();if(e.key==='`')requestDeveloper();if(e.key==='Escape'){toggleDeveloper(false);if(app.classList.contains('installation'))toggleInstallation(false);}});
   let resizePending=0;
-  window.addEventListener('resize',()=>{cancelAnimationFrame(resizePending);resizePending=requestAnimationFrame(()=>{resize();buildSource();swim(0,t);advanceRopes(0,t);render(t);});},{passive:true});
+  window.addEventListener('resize',()=>{cancelAnimationFrame(resizePending);resizePending=requestAnimationFrame(()=>{resize();buildSource();swim(0,t);advanceRopes(0,t);render(t);positionConsole();});},{passive:true});
   resize();swim(0,0);advanceRopes(0,0);switchScene(currentScene);toggleInstallation(true);positionConsole();
   if(matchMedia('(prefers-reduced-motion:reduce)').matches)togglePause();
   requestAnimationFrame(frame);
